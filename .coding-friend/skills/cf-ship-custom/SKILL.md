@@ -8,7 +8,8 @@ user's own messages direct the flow.
 This is a **version bump + changelog + ship** workflow for SimpleMapper. The release runs
 **entirely on this machine**: XcodeGen → archive → Developer ID sign →
 notarize → zip + DMG → GitHub Release → Sparkle appcast → GitHub Pages
-(`https://simplemapper.coprimal.dev/appcast.xml`) + the old-feed mirror. There is no CI release
+(`https://simplemapper.coprimal.dev/appcast.xml`) + the old-feed mirror → Homebrew cask
+(`Casks/simplemapper.rb` in the tap `Coprimal/homebrew-tap`, `brew install --cask coprimal/tap/simplemapper`). There is no CI release
 workflow; the only workflow is `pages.yml`, which publishes `appcast.xml` to Pages. Builds <= 1.1.4
 read `https://dinhanhthi.github.io/SimpleMapper/appcast.xml`, a copy in the repo
 `dinhanhthi/dinhanhthi.github.io` that `scripts/sync-feed-mirror.sh` updates (CONTRIBUTING.md
@@ -19,7 +20,7 @@ This **Before** section handles prep (commits → version → changelog → file
 
 **Fully autonomous — never ask the user anything.** Running `/cf-ship` is the approval for
 the whole flow: version bump, changelog, commit, push to `main`, and `scripts/ship.sh`
-(public GitHub Release + appcast). Do not ask to confirm the version, do not ask to review
+(public GitHub Release + appcast + Homebrew cask). Do not ask to confirm the version, do not ask to review
 the changelog, do not ask before pushing or before `ship.sh`. Decide with the rules below and
 keep going. These overrides beat the generic cf-ship rules:
 
@@ -55,6 +56,9 @@ xcrun notarytool history --keychain-profile "${SIMPLEMAPPER_NOTARY_PROFILE:-simp
 gh auth status
 gh api repos/Coprimal/SimpleMapper/pages --jq .build_type
 gh api repos/dinhanhthi/dinhanhthi.github.io --jq .permissions.push
+
+# 6. Push rights on the Homebrew tap
+gh api repos/Coprimal/homebrew-tap --jq .permissions.push
 ```
 
 - Check 1, branch: not on `main` → stop ("switch to main: `git switch main`"). Never switch
@@ -66,7 +70,7 @@ gh api repos/dinhanhthi/dinhanhthi.github.io --jq .permissions.push
   diverged — rebase or merge by hand, then run /cf-ship again." Never `pull --rebase` or force-push.
 - Check 1, dirty tree: if the only tracked changes (staged or not) are in `CHANGELOG.md`,
   `project.yml` and/or `appcast.xml`, they may be leftovers of an earlier `/cf-ship` that stopped
-  before its commit, or the user's own edits. Do this only **after checks 2–5 pass**. Never discard
+  before its commit, or the user's own edits. Do this only **after checks 2–6 pass**. Never discard
   them: set them aside recoverably with `git stash push -m "cf-ship leftover $(date +%F)" -- <only
   the listed files that have tracked changes>` (covers staged and unstaged changes). Immediately
   print the stash name and "restore with `git stash pop`", and repeat that line in every later stop
@@ -83,6 +87,9 @@ gh api repos/dinhanhthi/dinhanhthi.github.io --jq .permissions.push
   lost). Check such a profile with `xcrun notarytool history --keychain-profile <name>`.
 - Check 5: the Pages check must print `workflow` (Settings > Pages > Source = GitHub Actions), and
   the mirror check must print `true`.
+- Check 6: must print `true` (`scripts/publish-cask.sh` commits the cask to the tap). Anything
+  else → stop: "gh has no push rights on Coprimal/homebrew-tap — `gh auth login` with an account
+  that can push there". Never change the tap's access yourself.
 
 ### Resume (check right after B0)
 
@@ -119,10 +126,18 @@ this repairs it even when the rest of Resume finds nothing to do. A failure here
     Delete the tag and run /cf-ship again."
   - Then ALWAYS fetch the published zip so the appcast signs the bytes on GitHub:
     `gh release download vX.Y.Z --repo Coprimal/SimpleMapper --pattern 'SimpleMapper-X.Y.Z.zip' --dir release/export --clobber`.
-  - Then run `scripts/publish-appcast.sh release/export/SimpleMapper-X.Y.Z.zip`, check both
-    feeds (Step A1b), print the summary (Step A2) and stop.
+  - Then run `scripts/publish-appcast.sh release/export/SimpleMapper-X.Y.Z.zip`, then
+    `scripts/publish-cask.sh X.Y.Z`, check both feeds (Step A1b) and the cask, print the summary
+    (Step A2) and stop.
+- **(c2) Cask behind.** Tag `vX.Y.Z` exists on origin, the appcast on `origin/main` has
+  `/vX.Y.Z/`, but the tap's cask is another version: `gh api repos/Coprimal/homebrew-tap/contents/Casks/simplemapper.rb --jq .content | base64 -D | grep -qF 'version "X.Y.Z"'`
+  fails on a fetched file, or the file is missing (a 404). If `gh api` itself fails for another
+  reason (network, rate limit, auth), STOP and report it instead. The last step of
+  `scripts/ship.sh` failed: run `GH_REPO=Coprimal/SimpleMapper scripts/publish-cask.sh X.Y.Z` (it reads the sha256 from the
+  release asset; no local file needed), check the cask, then print the summary block of Step A2
+  and stop (skip Step A1b: (c2) pushes no appcast commit).
 - **(d)** Otherwise (no tag for `X.Y.Z` on origin and `HEAD` is not its release commit, or the
-  tag exists and the appcast already has it) → normal flow from Step B1.
+  tag exists and both the appcast and the cask already have it) → normal flow from Step B1.
 
 ### Step B1: Collect unreleased commits
 
@@ -257,6 +272,9 @@ It refuses a dirty tree of tracked files or an existing tag `vX.Y.Z` (use Resume
 3. `publish-appcast.sh` — `generate_appcast --account SimpleMapper`, commits
    `chore(release): appcast vX.Y.Z`, pushes `appcast.xml` (`pages.yml` deploys it in ~1 min),
    then runs `scripts/sync-feed-mirror.sh appcast.xml` (old-feed mirror).
+4. `scripts/publish-cask.sh X.Y.Z` — reads the DMG's sha256 from the release asset's `digest`,
+   renders `Casks/simplemapper.rb` and commits it to `Coprimal/homebrew-tap` (`simplemapper X.Y.Z`) through the
+   GitHub API; does nothing when the tap already has it. Nothing changes in this repo.
 
 If Keychain prompts appear (codesign, notarytool, generate_appcast), the user clicks **Always Allow**.
 
@@ -280,6 +298,9 @@ curl -fsSL https://dinhanhthi.github.io/SimpleMapper/appcast.xml | grep -F '/vX.
 
 The mirror is GitHub Pages too: allow it up to 10 minutes (retry the last line) before stopping.
 
+Then check the cask with the `gh api repos/Coprimal/homebrew-tap/contents/Casks/simplemapper.rb --jq .content | base64 -D | grep -qF 'version "X.Y.Z"'` command of Resume (c2); if it fails,
+run `scripts/publish-cask.sh X.Y.Z` once and check again, and STOP with its error if it still fails.
+
 ### Step A2: Print summary
 
 ```
@@ -287,6 +308,7 @@ Shipped (local flow):
   SimpleMapper vX.Y.Z — notarized zip + dmg on the GitHub Release
   GitHub Release: https://github.com/Coprimal/SimpleMapper/releases/tag/vX.Y.Z
   Appcast: https://simplemapper.coprimal.dev/appcast.xml (mirror for builds <= 1.1.4: https://dinhanhthi.github.io/SimpleMapper/appcast.xml)
+  Homebrew: brew install --cask coprimal/tap/simplemapper (Coprimal/homebrew-tap)
 ```
 
 ---
@@ -305,7 +327,8 @@ Shipped (local flow):
   `chore(release): …`, never `release:`. No co-author or AI attribution lines.
 - **Only commit these files per release:** `CHANGELOG.md`, `project.yml` in the release commit
   (and `appcast.xml`, committed by `publish-appcast.sh`). The only other allowed commit is the
-  optional separate `docs(skill): <summary>` commit of this SKILL.md (below). Never stage
+  optional separate `docs(skill): <summary>` commit of this SKILL.md (below). `scripts/publish-cask.sh`
+  commits only to the tap `Coprimal/homebrew-tap`, never here. Never stage
   `release/`, keys, or anything under `docs/`.
 - **Always print the changelog section** in the chat (Step B3) — for the record, not for review.
 - **If a step is unclear, pick the most conservative option and continue** (e.g. PATCH over

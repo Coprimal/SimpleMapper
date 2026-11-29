@@ -27,7 +27,13 @@ A lightweight key remapper for macOS, a simple alternative to Karabiner-Elements
 
 ## Install
 
-Download the `.dmg` from [Releases](https://github.com/Coprimal/SimpleMapper/releases/latest), drag SimpleMapper to `/Applications` and launch it. Requires macOS 14 or later; updates come through Sparkle.
+Download the `.dmg` from [Releases](https://github.com/Coprimal/SimpleMapper/releases/latest), drag SimpleMapper to `/Applications` and launch it, or install it with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask coprimal/tap/simplemapper
+```
+
+Requires macOS 14 or later; updates come through Sparkle.
 
 ## How it works
 
